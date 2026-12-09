@@ -34,13 +34,15 @@ export function weatherPlan(weather,ctx){
  const outerTarget=low<5?2:low<12?2:1;
  const rainSlots=slots.length?slots:valid;
  const snow=(rainSlots.length?rainSlots.some(h=>[2,3,6,7].includes(h.pty)):weather.snow===true)||regionFallbacks.some(f=>f.snow===true);
- const hasPrecip=rainSlots.some(h=>h.pty>0)||regionFallbacks.some(f=>f.snow===true);
+ const hasPrecip=snow||rainSlots.some(h=>h.pty>0);
  const rainValues=[...rainSlots.map(h=>h.rain),...regionFallbacks.map(f=>f.rain)].filter(Number.isFinite);
- const rain=rainValues.length?Math.max(...rainValues):weather.rain;
+ // The daily maximum may come from outside the activity hours.
+ const rain=rainValues.length?Math.max(...rainValues):rainSlots.length?null:weather.rain;
  const umbrella=hasPrecip||Number.isFinite(rain)&&rain>=40;
- const actions=[umbrella?'우산 챙기세요':Number.isFinite(rain)||rainSlots.length?'현재 예보로는 우산 필요성이 낮아요':'강수 정보는 직접 확인해주세요'];
+ const precipKnown=Number.isFinite(rain)||rainSlots.length>0&&rainSlots.every(h=>Number.isFinite(h.pty));
+ const actions=[umbrella?'우산 챙기세요':precipKnown?'현재 예보로는 우산 필요성이 낮아요':'강수 정보는 직접 확인해주세요'];
  if(snow)actions.push('눈·진눈깨비 예보: 미끄럼에 주의하세요');
- else if(weather.snow===false||rainSlots.some(h=>Number.isFinite(h.pty)))actions.push('활동 시간대에 눈 예보가 없어요');
+ else if(rainSlots.length?rainSlots.every(h=>Number.isFinite(h.pty)):weather.snow===false)actions.push('활동 시간대에 눈 예보가 없어요');
  if(outerNeeded)actions.push(low<12?'따뜻한 겉옷을 입고 실내에서는 벗으세요':ctx.cooling?'실내 냉방에 대비해 가벼운 겉옷을 챙기세요':'아침·저녁에 걸칠 겉옷을 준비하세요');
  else actions.push(high>=27?'얇은 옷으로 준비하세요':'별도 겉옷 필요성이 낮아요');
  if(low<5)actions.push('현재 옷장에 겨울용 겉옷이 있는지 확인하세요');

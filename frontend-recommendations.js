@@ -22,6 +22,8 @@ const stable = value => JSON.stringify(value, (_, entry) => entry && Object.getP
 export function validateRecommendationResponse(data, request, wardrobe = request.wardrobe) {
   if (!data || data.requestId !== request.requestId || data.wardrobeRevision !== request.wardrobeRevision) throw failure('stale_response', '옷장 정보가 바뀌어 이전 추천을 적용하지 않았어요.');
   if (!['rules', 'gemini'].includes(data.source) || !Array.isArray(data.looks) || data.looks.length > RECOMMENDATION_TOP_K) throw failure('invalid_response', '추천 응답 형식을 확인하지 못했어요. 다시 시도해주세요.');
+  const actions = data.weather?.preparationActions;
+  if (actions != null && (!Array.isArray(actions) || !actions.every(text => typeof text === 'string'))) throw failure('invalid_response', '준비물 안내 형식을 확인하지 못했어요.');
   const items = new Map(wardrobe.map(item => [item.id, item]));
   if (items.size !== wardrobe.length || wardrobe.some(item => !validId(item.id))) throw failure('invalid_items', '옷을 구분하는 정보가 겹쳐 추천을 적용하지 않았어요.');
   const seen = new Set();

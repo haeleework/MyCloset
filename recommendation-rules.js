@@ -31,7 +31,8 @@ function diverse(pool,k){
 /** Pure local rules. No Gemini, network, storage writes, or mutation of input garments. */
 export function createRuleRecommendations(wardrobe,profile={},context={},weather=null,options={}){
  const ctx={...context,text:context.text||'',formal:Number(context.formal)||0,sensitivities:context.sensitivities||temperaturePreferences(profile),cooling:context.cooling??profile.cooling};
- const normalized=normalizeRecommendationWeather(weather),plan=weatherPlan(normalized,ctx),summary=weatherSummary(normalized);
+ const normalized=normalizeRecommendationWeather(weather),plan=weatherPlan(normalized,ctx);
+ const summary={...weatherSummary(normalized),preparationActions:plan.actions};
  const limit=(value,fallback,min,max)=>Number.isFinite(Number(value))?Math.max(min,Math.min(max,Math.floor(Number(value)))):fallback;
  const topK=limit(options.topK,5,1,20),poolLimit=limit(options.poolLimit,160,Math.max(topK,20),512),maxCandidates=limit(options.maxCandidates,100000,1,500000);
  const ruleConfig={warmThreshold:limit(options.ruleConfig?.warmThreshold,23,15,40),coldThreshold:limit(options.ruleConfig?.coldThreshold,12,-20,20)};

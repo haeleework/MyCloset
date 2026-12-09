@@ -356,8 +356,8 @@ setInterval(()=>{if(state)refreshHolidays();},60*60*1000);
 
 let apiConfig={weatherKeyPresent:false,places:[]};
 function renderActions(){
- const plan=weatherPlan(recommendationWeather(),ctx());
- $('#prepareActions').innerHTML=plan.actions.map((text,i)=>`<div class="action-card"><span>${text.includes('우산')||text.includes('강수')?'☂':text.includes('눈')?'❄':'◒'}</span><p>${esc(text)}</p></div>`).join('');
+ const actions=recommendationData?.weather?.preparationActions??weatherPlan(recommendationWeather(),ctx()).actions;
+ $('#prepareActions').innerHTML=actions.map(text=>`<div class="action-card"><span>${text.includes('우산')||text.includes('강수')?'☂':text.includes('눈')?'❄':'◒'}</span><p>${esc(text)}</p></div>`).join('');
  $('#demoScenarios').hidden=mode!=='demo';
 }
 function renderMemory(){
