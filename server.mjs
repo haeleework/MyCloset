@@ -1,3 +1,4 @@
+import manifest from './package.json' with {type:'json'};
 import {HolidayStore} from './holiday-store.mjs';
 import {createOperationLog,safeError} from './operation-log.mjs';
 import {readFile} from 'node:fs/promises';
@@ -21,9 +22,9 @@ const root=path.dirname(fileURLToPath(import.meta.url)),port=Number(process.env.
 // New development servers are offline for Gemini, even when an older .env has a key.
 const geminiEnabled=process.env.CLOSET_ENABLE_GEMINI==='1'&&process.env.CLOSET_TEST_MODE!=='1'; // Explicit live-demo opt-in; tests remain offline.
 const backgroundEnabled=process.env.CLOSET_TEST_MODE!=='1';
-const journal=createOperationLog(path.join(root,'.operation-logs'),{version:'0.25.0'});
+const journal=createOperationLog(path.join(root,'.operation-logs'),{version:manifest.version});
 process.on('uncaughtExceptionMonitor',(error,origin)=>journal.emergency('process_fatal',{...safeError(error),origin}));
-journal.event('server_starting',{version:'0.25.0'});
+journal.event('server_starting',{version:manifest.version});
 const listenHost=process.env.CLOSET_LISTEN_HOST==='0.0.0.0'?'0.0.0.0':'127.0.0.1';
 const lanAddresses=Object.values(networkInterfaces()).flat().filter(i=>i?.family==='IPv4'&&!i.internal&&/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address)).map(i=>i.address);
 const envPath=process.env.CLOSET_ENV_FILE||path.join(root,'.env');

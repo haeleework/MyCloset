@@ -11,3 +11,20 @@ test('시간 묶음은 첫 사진 기준으로 제한하여 연쇄적으로 하�
 test('휴가에는 출근에 연결된 도보·냉방 조건을 제거하고 직접 입력한 이동은 반영한다',()=>{const p={...profile,cooling:true};const holiday=contexts(p,'오늘 휴가, 저녁 약속','2026-10-06');assert.equal(holiday.walking,0);assert.equal(holiday.cooling,false);assert.equal(contexts(p,'오늘 휴가, 도보 이동','2026-10-06').walking,30);});
 test('구매 후보 비교에는 후보가 반드시 포함되며 보유 옷으로 둔갑하지 않는다',()=>{const candidate={id:'candidate',candidate:true,category:'outer',color:'베이지',formal:1,warmth:1,available:true};const r=recommend([...clothes,candidate],profile,contexts(profile,''),{min:25,max:30},{requiredId:'candidate'});assert(r.outfit.some(i=>i.id==='candidate'&&i.candidate));assert.equal(clothes.some(i=>i.id==='candidate'),false);});
 
+
+test('일정에서 취소한 발표, 남은 면접, 일상 식사의 복장 조건을 구분한다',()=>{
+ const casual=clothes.map(item=>({...item,formal:0}));
+ for(const [text,expected] of [['발표 취소, 오늘은 산책',true],['저녁 식사',true],['발표를 취소하고 면접',false],['발표 취소하지 않음',false],['면접에 정장 필수',false]]){
+  const result=recommend(casual,{},contexts({},text),null);
+  assert.equal(Boolean(result.outfit),expected,text);
+ }
+});
+
+test('기기 조합 상한에서도 지정한 구매 후보를 먼저 포함한다',()=>{
+ const group=(category,n)=>Array.from({length:n},(_,i)=>({id:category+i,category,color:'검정'}));
+ const closet=[...group('top',100),...group('bottom',51),...group('shoe',41)];
+ const result=recommend(closet,{},contexts({},''),null,{requiredId:'top99'});
+ assert.equal(result.total,2000);
+ assert.ok(result.notices.some(n=>n.includes('2000')));
+ assert.ok(result.outfit.some(i=>i.id==='top99'));
+});

@@ -5,7 +5,8 @@ import {createRegionChooser} from './region-chooser.js';
 import {installSurveyPicker} from './survey-picker.js';
 import {holidayOnDate} from './holidays.js';
 import {installClientLog} from './client-log.js';
-const operationLog=installClientLog();
+import {createLocalClosetStore} from './local-closet-store.js';
+import {displayWeather,weatherForDisplay} from './frontend-weather.js';
 import {moodOptions,moodPreferences,moodLabels,officialStyleGroups,garmentStyleMetadata} from './style-taxonomy.js';
 import {cityName,regionIds,temperaturePreferences,selectedWeather,styleOptions} from './user-settings.js';
 import {analysisDraft,visionProgressText,visionClientTimeoutMs,validationMessages} from './vision-format.js';
@@ -18,6 +19,8 @@ import {createRecommendationController,recommendationToOutfit,recommendationWard
 import {renderRecommendationDiagnostics} from './frontend-diagnostics.js';
 import {renderGarmentConfirmationFields,populateGarmentConfirmationFields,readGarmentConfirmationFields} from './frontend-garment-fields.js';
 import {createCloudWardrobeController,renderCloudWardrobePanel} from './frontend-storage.js';
+const operationLog=installClientLog();
+const {open:openDB,read:readState,write:writeState}=createLocalClosetStore(operationLog);
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const colors={'검정':'#303431','흰색':'#f0eee3','회색':'#979e98','베이지':'#c6b99a','남색':'#374657','파랑':'#7495b2','초록':'#768772','갈색':'#8a6d57','분홍':'#c8a0a2','빨강':'#a4554f','노랑':'#d0b96b','보라':'#8e7b9c','혼합':'#929381'};
 const categories={top:'상의',bottom:'하의',outer:'겉옷',shoe:'신발',dress:'원피스'};
@@ -32,7 +35,7 @@ function updateGarmentCategory(){
 }
 $('#garmentForm select[name="category"]').addEventListener('change',updateGarmentCategory);
 let localMutation=0;
-let db,state,mode='real',tab='today',modifier='',skip=0,currentOutfit=null,editingId=null,draftPhoto=null,draftCapture=null,draftReady=true;
+let state,mode='real',tab='today',modifier='',skip=0,cycleStartIndex=0,currentOutfit=null,editingId=null,draftPhoto=null,draftCapture=null,draftReady=true;
 let photoQueue=[],photoIndex=0,savingGarment=false;
 function garmentId(){if(crypto.randomUUID)return crypto.randomUUID();const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;const h=Array.from(b,v=>v.toString(16).padStart(2,'0')).join('');return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-');}
 let comfortReferenceIds=[];
@@ -65,12 +68,13 @@ $('#cloudConnection').addEventListener('click',async event=>{
   if(button.dataset.cloudAction==='load'){
    if(!confirm('클라우드 자료를 가져올까요? 현재 기기 자료는 별도로 백업한 뒤 바뀝니다.'))return;
    const remote=await cloudController.restoreState();if(state!==targetState||mode!==targetMode||localMutation!==targetMutation){toast('가져오는 동안 기기 자료가 바뀌어 적용하지 않았어요. 다시 시도해주세요.');return;}
-   const backupKey='before-cloud-import:'+garmentId();await writeState(backupKey,structuredClone(state));await writeState('last-cloud-import-backup-key',backupKey);
-   const restored=normalizeState(remote);await writeState('real',restored);state=restored;localMutation++;clearRecommendation();render();toast('사진과 옷장·생활·착용 기록을 가져왔어요.');
+   const restored=normalizeState(remote);
+   await writeState('real',restored,{key:'before-cloud-import:'+garmentId(),value:structuredClone(state),pointer:'last-cloud-import-backup-key'});
+   state=restored;localMutation++;clearRecommendation();render();toast('사진과 옷장·생활·착용 기록을 가져왔어요.');
   }
  }catch(error){toast(error.message);}
 });
-$('#restoreLocalBackup').addEventListener('click',async()=>{try{if(mode==='demo'){toast('내 옷장으로 돌아와서 복원해주세요.');return;}if(cloudController.getState().busy){toast('진행 중인 연결이 끝난 뒤 복원해주세요.');return;}const key=await readState('last-cloud-import-backup-key'),backup=key?await readState(key):null;if(!backup){toast('이 브라우저에는 가져오기 전 백업이 없어요.');return;}if(!confirm('가져오기 전 기기 자료를 복원할까요? 현재 자료도 별도 백업합니다.'))return;await writeState('before-local-restore:'+garmentId(),structuredClone(state));const restored=normalizeState(backup);await writeState('real',restored);state=restored;localMutation++;clearRecommendation();render();toast('기기 자료를 복원했어요. 클라우드 자료는 바뀌지 않았어요.');}catch{toast('복원하지 못했어요. 기존 자료는 유지합니다.');}});
+$('#restoreLocalBackup').addEventListener('click',async()=>{try{if(mode==='demo'){toast('내 옷장으로 돌아와서 복원해주세요.');return;}if(cloudController.getState().busy){toast('진행 중인 연결이 끝난 뒤 복원해주세요.');return;}const key=await readState('last-cloud-import-backup-key'),backup=key?await readState(key):null;if(!backup){toast('이 브라우저에는 가져오기 전 백업이 없어요.');return;}if(!confirm('가져오기 전 기기 자료를 복원할까요? 현재 자료도 별도 백업합니다.'))return;const restored=normalizeState(backup);await writeState('real',restored,{key:'before-local-restore:'+garmentId(),value:structuredClone(state),pointer:'last-cloud-import-backup-key'});state=restored;localMutation++;clearRecommendation();render();toast('기기 자료를 복원했어요. 클라우드 자료는 바뀌지 않았어요.');}catch{toast('복원하지 못했어요. 기존 자료는 유지합니다.');}});
 let draftVision=null,draftRevision=0,analysisController=null,analysisTimer=null,lastAIValues=null;
 const editedAnalysisFields=new Set();
 for(const event of ['input','change'])$('#garmentForm').addEventListener(event,e=>{if(e.target.name)editedAnalysisFields.add(e.target.name);});
@@ -85,17 +89,10 @@ let draftCutout=null,cutoutController=null,cutoutTimer=null,photoView='original'
 let weatherRevision=0;
 let urlCache=[];let photoPreviewUrl=null;let toastTimer;let alternativeRequested=false;let weatherRetryTimer;let registeredRegionKey="";
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function openDB(){operationLog.event('storage_open_started');return new Promise((resolve,reject)=>{const r=indexedDB.open('closet-agent-preview-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('states');r.onsuccess=()=>{operationLog.event('storage_open_finished');resolve(r.result);};r.onerror=()=>{operationLog.event('storage_open_failed',{errorName:r.error?.name});reject(r.error);};});}
-function readState(key){operationLog.event('storage_read_started');return new Promise((resolve,reject)=>{const tx=db.transaction('states');const r=tx.objectStore('states').get(key);r.onsuccess=()=>{operationLog.event('storage_read_finished');resolve(r.result);};r.onerror=()=>{operationLog.event('storage_read_failed',{errorName:r.error?.name});reject(r.error);};});}
-function writeState(key,value){operationLog.event('storage_write_started');return new Promise((resolve,reject)=>{const tx=db.transaction('states','readwrite');tx.objectStore('states').put(value,key);tx.oncomplete=()=>{operationLog.event('storage_write_finished');resolve();};tx.onerror=()=>{operationLog.event('storage_write_failed',{errorName:tx.error?.name});reject(tx.error);};tx.onabort=()=>{operationLog.event('storage_write_failed',{errorName:tx.error?.name});reject(tx.error);};});}
-async function save(){if(wardrobeFingerprint&&wardrobeFingerprint!==mode+JSON.stringify(recommendationWardrobe(state.closet))){modifier='';skip=0;comfortReferenceIds=[];}if(recommendationStateFingerprint&&recommendationStateFingerprint!==recommendationStateKey())clearRecommendation();const clock=performance.now();operationLog.event('storage_started',{source:mode,count:state.closet.length});try{await writeState(mode==='demo'?'mvp-demo-v1':'real',state);localMutation++;operationLog.event('storage_finished',{elapsedMs:performance.now()-clock});return true;}catch(error){operationLog.event('storage_failed',{errorName:error.name,elapsedMs:performance.now()-clock});toast('저장 공간에 기록하지 못했어요. 사진 크기나 브라우저 저장 설정을 확인해 주세요.');return false;}}
+async function save(){if(wardrobeFingerprint&&wardrobeFingerprint!==mode+JSON.stringify(recommendationWardrobe(state.closet))){modifier='';skip=0;comfortReferenceIds=[];}if(recommendationStateFingerprint&&recommendationStateFingerprint!==recommendationStateKey())clearRecommendation();const clock=performance.now();operationLog.event('storage_started',{source:mode,count:state.closet.length});try{await writeState(mode==='demo'?'mvp-demo-v1':'real',state);localMutation++;operationLog.event('storage_finished',{elapsedMs:performance.now()-clock});return true;}catch(error){operationLog.event('storage_failed',{errorName:error?.name,elapsedMs:performance.now()-clock});toast(error?.name==='InvalidStateError'?error.message:'저장 공간에 기록하지 못했어요. 사진 크기나 브라우저 저장 설정을 확인해 주세요.');return false;}}
 function toast(message){$('#toast').textContent=message;$('#toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,4300);}
 function activeWeather(){return selectedWeather(state,todayKey());}
-function recommendationWeather(){
- if(!recommendationData)return activeWeather();const w=recommendationData.weather;
- if(typeof w?.temperatureMin!=='number'||typeof w?.temperatureMax!=='number')return null;
- return {min:w.temperatureMin,max:w.temperatureMax,humidity:w.humidity,source:w.kind==='observation'?'추천에 사용한 기상청 관측':'추천에 사용한 기상청 예보',place:regionIds(state).map(cityName).join(' · ')||'추천 서버',stale:w.stale,fetchedAt:w.fetchedAt,rain:w.rain??null};
-}
+function recommendationWeather(){return weatherForDisplay(recommendationData,activeWeather());}
 function ctx(){const text=state.schedule?.date===todayKey()?state.schedule.text:'';return {...contexts(state.profile,text,todayKey(),[],holidayOnDate(state.holidayCalendar,todayKey())),warmthBias:warmthBias(state.feedback,activeWeather())};}
 function icon(category,color){const fill=colors[color]||'#929381';const paths={top:'M35 15 49 9h22l14 6 21 21-15 19-14-10v67H43V45L29 55 14 36Z',outer:'M36 13 50 7h20l14 6 22 28-16 17-13-13v67H43V45L30 58 14 41Z',bottom:'M35 12h50l4 99H65l-5-61-5 61H31Z',dress:'M44 10h10l6 10 6-10h10l7 39 19 61H18l19-61Z',shoe:'M19 58h26l13 14 37 11q15 5 13 18H17q-10-18 2-43Z'};return `<svg viewBox="0 0 120 125" aria-hidden="true"><path d="${paths[category]||paths.top}" fill="${fill}" stroke="#263c322b" stroke-width="1.5"/>${category==='outer'?'<path d="M60 10v102M48 16l12 24 12-24" fill="none" stroke="#263c324d" stroke-width="2"/>':''}${category==='top'?'<path d="M49 9q11 17 22 0" fill="none" stroke="#263c3244" stroke-width="2"/>':''}${category==='bottom'?'<path d="M35 25h50M60 12v28" stroke="#263c3244" fill="none"/>':''}</svg>`;}
 function visual(item){let art=icon(item.category,item.color);if(item.cutout?.photo||item.photo){const url=URL.createObjectURL(item.cutout?.photo||item.photo);urlCache.push(url);art=`<img src="${url}" alt="${esc(item.name)} 사진" onerror="this.hidden=true">`;}return `<div class="garment-visual ${item.cutout?.photo?'has-cutout':''}">${art}<span class="category-badge">${item.candidate?'구매 후보':esc(categories[item.category])}</span></div>`;}
@@ -103,16 +100,11 @@ function itemCard(item){return `<div>${visual(item)}<p class="garment-name">${es
 function resetURLs(){for(const u of urlCache)URL.revokeObjectURL(u);urlCache=[];}
 function showTab(next){if(next==='cloud'&&!cloudUiEnabled)next='today';if(needsSetup(state,mode)&&next!=='cloud')next='setup';if(!['today','closet','profile','purchase','setup','cloud'].includes(next))next='today';tab=next;operationLog.event('screen_opened',{source:next});document.body.classList.toggle('setup-active',next==='setup');if(next==='setup')fillSetup();history.replaceState(null,'','#'+next);$$('.view').forEach(v=>v.hidden=v.id!==next);$$('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===next));if(next==='profile'){fillProfile();renderMemory();}if(next==='closet')renderCloset();window.scrollTo({top:0,behavior:'smooth'});}
 function renderAlternativeNotice(){
- const box=$('#alternativeNotice'),count=currentOutfit?.total;
+ const box=$('#alternativeNotice'),count=currentOutfit?.cycleCount??currentOutfit?.total;
  box.hidden=!alternativeRequested||count>1;
  box.innerHTML=box.hidden?'':'<h3>지금 조건에서 다른 조합이 없어요</h3><p>입을 수 있는 옷과 오늘 조건으로 확인한 결과예요. 옷의 세부 종류·보온 정보를 확인하거나 다른 옷을 추가해보세요.</p><button class="secondary" data-tab="closet">옷 정보 확인하기</button>';
 }
-function renderWeatherSummary(weather=activeWeather()){
- $('#weatherSummary').innerHTML=weather?`${weather.rangeKind==='forecast-hours'?'<p class="small-text">조회된 예보: '+weather.fromHour+'~'+weather.throughHour+'시 기온 범위</p>':''}<p class="weather-value">${Math.round(weather.min)}° <span style="font-size:17px;color:var(--muted)">—</span> ${Math.round(weather.max)}°</p><p class="small-text">${esc(weather.place||'직접 입력')} · ${esc(weather.source)}${weather.stale?' · 이전 예보':''}${weather.base?' · 발표 '+Number(weather.base.base_time.slice(0,2))+'시':''}${weather.fetchedAt?' · 확인 '+new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hour:'numeric',minute:'numeric'}).format(new Date(weather.fetchedAt)):''}${weather.rain!=null?' · 강수 확률 '+weather.rain+'%':''}</p>`:'<p class="small-text">오늘 날씨가 아직 확인되지 않았어요.</p>';
- if(weather?.forecasts?.length){$('#weatherSummary').insertAdjacentHTML('beforeend',weather.forecasts.map(f=>'<p class="small-text">'+esc(cityName(f.placeId))+' · '+Math.round(f.min)+'°~'+Math.round(f.max)+'° · '+(f.rain==null?'강수 확률 미확인':'강수 확률 '+f.rain+'%')+(f.stale?' · 이전 예보':'')+(f.base?' · 발표 '+Number(f.base.base_time.slice(0,2))+'시':'')+(f.fetchedAt?' · 확인 '+new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',hour:'numeric',minute:'numeric'}).format(new Date(f.fetchedAt)):'')+'</p>').join(''));if(weather.partial)$('#weatherSummary').insertAdjacentHTML('beforeend','<p class="warning">'+esc(weather.missingPlaces.join(' · '))+' 예보는 미확인이에요. 준비사항은 확인된 지역만 기준으로 계산했어요.</p>');}
- if(weather?.nextUpdateAt)$('#weatherSummary').insertAdjacentHTML('beforeend','<p class="small-text">다음 예보 갱신: '+nextWeatherTime(weather.nextUpdateAt)+' 이후</p>');
-}
-function nextWeatherTime(time){return new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',hour:'numeric',minute:'numeric'}).format(new Date(time));}
+function renderWeatherSummary(weather=recommendationWeather()){displayWeather($('#weatherSummary'),weather);}
 function wantsSavedWeather(){return regionIds(state||{}).length&&(state.weatherMode==='saved'||!state.weatherMode&&state.weather?.source==='기상청 단기예보');}
 function renderTodayContext(c=ctx()){
  const chips=[c.routine,c.remote?'재택':'',c.autoHoliday?'공휴일 · 휴일로 준비':c.exception?'평소 활동 변경':'',c.walking>=15?'도보 이동 많음':'',c.cooling?'실내 냉방':'',/약속|식사/.test(c.text)?'약속 있음':''];
@@ -123,7 +115,7 @@ function renderTodayContext(c=ctx()){
 function renderToday(){
  const c=ctx(),weather=activeWeather(),options={modifier,skip,referenceIds:comfortReferenceIds,history:state.history.filter(h=>h.date!==todayKey()).slice(-100),topK:5};
  renderTodayContext(c);
- const input={wardrobeRevision:currentWardrobeRevision(),wardrobe:state.closet,profile:state.profile,context:{...c,locationIds:regionIds(state),weather,weatherMode:state.weatherMode,wardrobeMode:mode},options};
+ const input={wardrobeRevision:currentWardrobeRevision(),wardrobe:state.closet,profile:state.profile,context:{...c,date:todayKey(),locationIds:regionIds(state),weather,weatherMode:state.weatherMode??(mode==='demo'&&weather?.source==='예시 날씨'?'example':undefined),wardrobeMode:mode},options};
  const key=JSON.stringify({...input,wardrobe:recommendationWardrobe(state.closet)});
  if(key===recommendationKey){if(recommendationBusy)return recommendationPending;if(currentOutfit){renderTodayView();return Promise.resolve();}}
  recommendationController.invalidate();const epoch=++recommendationEpoch;recommendationKey=key;recommendationData=null;recommendationBusy=true;currentOutfit=null;
@@ -159,7 +151,7 @@ function renderTodayView(){
  $('#outfitActions').hidden=!currentOutfit.outfit;$('#adjustmentStatus').hidden=true;$('#adjustmentStatus').textContent='';$('#comfortAlternatives').hidden=true;$('#comfortAlternativeList').replaceChildren();
  $$('[data-adjust]').forEach(button=>button.disabled=recommendationBusy);$('#wearButton').disabled=recommendationBusy;
  $('#outfitTag').textContent=currentOutfit.outfit?(modifier==='comfort'?comfortTag(currentOutfit):modifier==='formal'?(currentOutfit.formalAdjustment?.status==='improved'?'격식을 높인 조합':currentOutfit.formalAdjustment?.status==='alternative'?'같은 격식의 다른 조합':'단정함을 비교한 조합'):'가진 옷으로 준비했어요'):'옷장을 기다리고 있어요';
- if(!currentOutfit.outfit){$('#outfit').innerHTML=`<div class="empty-state"><span>◒</span><h2>${state.closet.length?'조합할 옷을 조금 더 알려주세요.':'이번 계절에 자주 입는 옷부터 넣어주세요.'}</h2><p>${state.closet.length?'확인이 필요한 항목: '+esc(currentOutfit.missing.join('·'))+'.':'평소 입는 코디 한 세트를 등록하면 시작할 수 있어요. 상의와 하의를 하나씩 더 넣으면 다른 조합도 찾아드릴 수 있어요.'}</p>${state.closet.length?'<p class="small-text">입을 수 있는 상태, 세부 종류·보온 정보와 오늘의 날씨·일정 조건을 확인해주세요. 등록 개수만으로 다른 조합을 막지 않아요.</p>':''}<button class="primary" data-tab="closet">옷장 등록하기</button>${mode==='real'?'<button class="secondary" id="emptyDemo">예시로 먼저 체험</button>':''}</div>`;$('#outfitReasons').innerHTML='';$('#outfitWarnings').innerHTML='';}
+ if(!currentOutfit.outfit){$('#outfit').innerHTML=`<div class="empty-state"><span>◒</span><h2>${state.closet.length?'조합할 옷을 조금 더 알려주세요.':'이번 계절에 자주 입는 옷부터 넣어주세요.'}</h2><p>${state.closet.length?'확인이 필요한 항목: '+esc(currentOutfit.missing.join('·'))+'.':'평소 입는 코디 한 세트를 등록하면 시작할 수 있어요. 상의와 하의를 하나씩 더 넣으면 다른 조합도 찾아드릴 수 있어요.'}</p>${state.closet.length?'<p class="small-text">입을 수 있는 상태, 세부 종류·보온 정보와 오늘의 날씨·일정 조건을 확인해주세요. 등록 개수만으로 다른 조합을 막지 않아요.</p>':''}<button class="primary" data-tab="closet">옷장 등록하기</button>${mode==='real'?'<button class="secondary" id="emptyDemo">예시로 먼저 체험</button>':''}</div>`;$('#outfitReasons').innerHTML='';$('#outfitWarnings').innerHTML=(currentOutfit.notices||[]).map(note=>'<p>'+esc(note)+'</p>').join('');}
  else{$('#outfit').innerHTML=currentOutfit.outfit.map(itemCard).join('');$('#outfitReasons').innerHTML='<div class="outfit-reasons">'+stylingReasons.slice(0,2).map(r=>`<p class="reason"><b>✓</b>${esc(r)}</p>`).join('')+(stylingReasons.length>2?'<details class="more-reasons"><summary>추천 기준 더 보기</summary>'+stylingReasons.slice(2).map(r=>`<p class="reason"><b>✓</b>${esc(r)}</p>`).join('')+'</details>':'')+'</div>';$('#outfitWarnings').innerHTML=currentOutfit.notices.map(n=>`<p class="warning">${esc(n)}</p>`).join('');}
  if(modifier==='formal'&&currentOutfit.outfit){$('#adjustmentStatus').textContent=currentOutfit.formalAdjustment?.message||'등록된 격식으로 조합을 비교했어요. 더 높은 격식의 후보가 없으면 동등한 대안을 보거나 같은 조합을 유지할 수 있어요.';$('#adjustmentStatus').hidden=false;}
  if(modifier==='comfort'&&currentOutfit.outfit){$('#adjustmentStatus').textContent=currentOutfit.comfortAdjustment?.message||comfortAdjustmentMessage(state.closet,c,currentOutfit);$('#adjustmentStatus').hidden=false;
@@ -201,8 +193,17 @@ document.addEventListener('click',async e=>{
  if(e.target.closest('#emptyDemo'))await toggleMode();
  const a=e.target.closest('[data-adjust]');if(a){if(recommendationBusy||!currentOutfit?.outfit)return;const beforeIds=currentOutfit.outfit.map(i=>i.id).sort().join('|'),previousModifier=modifier;if(a.dataset.adjust==='other'){
   alternativeRequested=true;
-  if(!modifier&&currentOutfit.total<=1){renderAlternativeNotice();toast('현재 조건에서 만들 수 있는 다른 조합이 없어요.');return;}
-  modifier='';comfortReferenceIds=[];skip++;if(!previousModifier&&skip>=currentOutfit.total){skip=0;toast('가능한 조합을 한 바퀴 살펴봤어요.');}
+  if(!modifier&&(currentOutfit.cycleCount??currentOutfit.total)<=1){renderAlternativeNotice();toast('현재 조건에서 만들 수 있는 다른 조합이 없어요.');return;}
+  const count=currentOutfit.cycleCount??currentOutfit.total;
+  if(skip===0||previousModifier){
+   cycleStartIndex=previousModifier?0:recommendationData?.diagnostics?.search?.initialRankOffset??0;
+   skip=cycleStartIndex;
+  }
+  modifier='';comfortReferenceIds=[];skip++;
+  if(!previousModifier&&skip%count===cycleStartIndex){
+   skip=recommendationData?count+cycleStartIndex:0;
+   toast('추천 목록을 한 바퀴 살펴봤어요.');
+  }
  }else{comfortReferenceIds=(currentOutfit.outfit||[]).map(i=>i.id);modifier=a.dataset.adjust;skip=0;}resetURLs();await renderToday();
   if(a.dataset.adjust==='other'&&currentOutfit?.outfit&&currentOutfit.outfit.map(i=>i.id).sort().join('|')===beforeIds){
    const next=recommendationData?.looks.find(look=>[...look.itemIds].sort().join('|')!==beforeIds);
@@ -213,7 +214,7 @@ document.addEventListener('click',async e=>{
  const available=e.target.closest('[data-available]');if(available){const item=state.closet.find(i=>i.id===available.dataset.available);const wasAvailable=item.available;item.available=!item.available;if(!await save())item.available=wasAvailable;skip=0;render();}
  const edit=e.target.closest('[data-edit]');if(edit)openGarment(state.closet.find(i=>i.id===edit.dataset.edit));
  const del=e.target.closest('[data-delete]');if(del){const item=state.closet.find(i=>i.id===del.dataset.delete);if(confirm('옷장에서 “'+item.name+'”을 삭제할까요?')){const previousCloset=state.closet;state.closet=state.closet.filter(i=>i.id!==item.id);if(!await save())state.closet=previousCloset;skip=0;render();}}
- const group=e.target.closest('[data-group]');if(group){state.confirmedGroups.push(group.dataset.group);await save();renderCloset();toast('촬영 환경 확인을 기록했어요. 색상 보정은 아직 적용하지 않았어요.');}
+ const group=e.target.closest('[data-group]');if(group){const previous=state.confirmedGroups;state.confirmedGroups=[...previous,group.dataset.group];if(await save())toast('촬영 환경 확인을 기록했어요. 색상 보정은 아직 적용하지 않았어요.');else state.confirmedGroups=previous;renderCloset();}
 });
 $('#applySchedule').addEventListener('click',async()=>{const previous=state.schedule;state.schedule={date:todayKey(),text:$('#schedule').value.trim()};modifier='';skip=0;comfortReferenceIds=[];const saved=await save();if(!saved)state.schedule=previous;resetURLs();renderToday();if(saved)toast('오늘의 변경 사항을 반영했어요.');});
 $('#wearButton').addEventListener('click',async()=>{if(recommendationBusy||!currentOutfit?.outfit)return;const previousHistory=state.history;state.history=state.history.filter(h=>h.date!==todayKey());state.history.push({date:todayKey(),ids:currentOutfit.outfit.map(i=>i.id),signature:currentOutfit.signature,names:currentOutfit.outfit.map(i=>i.name)});if(await save()){$('#selectionStatus').textContent='오늘 입을 조합으로 기록했어요. 취향은 임의로 바꾸지 않아요.';toast('오늘 입을 옷이 준비됐어요.');renderLearning();renderMemory();}else state.history=previousHistory;});
@@ -289,7 +290,7 @@ $('#garmentForm').addEventListener('submit',async e=>{
  if(draftVision?.analysis?.attributes?.insulation_visual){const field=draftVision.analysis.attributes.insulation_visual;i.insulationVisual=field.value;i.insulationSource=field.value?'ai_visual':'unknown';i.insulationEvidence=field.evidence?.slice(0,160)||null;}else if(previous?.insulationSource==='ai_visual'&&previous.photo!==draftPhoto){i.insulationVisual=null;i.insulationSource='unknown';i.insulationEvidence=null;}
  if(!i.name||!i.category||!i.color){operationLog.event('registration_rejected');$('#garmentStatus').textContent='옷 이름·종류·근접 색 계열을 확인해주세요.';return;}
  if(draftVision)i.vision={...draftVision,userReview:{status:'confirmed_in_app',confirmedAt:new Date().toISOString(),values:Object.fromEntries(['name','category','color','colorDescription','itemType','pattern','surface','silhouette','lengthDescription','fit','officialSize','officialColor','warmth','formal','style','comfort'].map(k=>[k,i[k]]))}};
- savingGarment=true;$('#saveGarment').disabled=true;const old=[...state.closet];state.closet=state.closet.filter(x=>x.id!==i.id);state.closet.push(i);if(await save()){operationLog.event('registration_finished',{count:state.closet.length},draftVision?.clientDiagnostics?.requestId);skip=0;render();toast('옷장에 기억했어요.');if(photoIndex+1<photoQueue.length){photoIndex++;openGarment(null,{keepQueue:true});await processPhoto(photoQueue[photoIndex]);updateQueueStatus();$('#garmentDialog').scrollTop=0;}else $('#garmentDialog').close();}else{operationLog.event('registration_failed',{},draftVision?.clientDiagnostics?.requestId);state.closet=old;render();$('#garmentStatus').textContent='저장하지 못했어요. 다시 시도해주세요.';}savingGarment=false;$('#saveGarment').disabled=false;
+ savingGarment=true;$('#saveGarment').disabled=true;try{const old=[...state.closet];state.closet=state.closet.filter(x=>x.id!==i.id);state.closet.push(i);if(await save()){operationLog.event('registration_finished',{count:state.closet.length},draftVision?.clientDiagnostics?.requestId);skip=0;render();toast('옷장에 기억했어요.');if(photoIndex+1<photoQueue.length){photoIndex++;openGarment(null,{keepQueue:true});await processPhoto(photoQueue[photoIndex]);updateQueueStatus();$('#garmentDialog').scrollTop=0;}else $('#garmentDialog').close();}else{operationLog.event('registration_failed',{},draftVision?.clientDiagnostics?.requestId);state.closet=old;render();$('#garmentStatus').textContent='저장하지 못했어요. 다시 시도해주세요.';}}finally{savingGarment=false;$('#saveGarment').disabled=false;}
 });
 $('#weatherExpand').addEventListener('click',()=>$('#weatherForm').hidden=!$('#weatherForm').hidden);
 
@@ -298,15 +299,15 @@ $('#weatherForm').addEventListener('submit',async e=>{
  e.preventDefault();const a=$('#weatherMin').value,b=$('#weatherMax').value;
  const min=Number(a),max=Number(b),rainValue=$('#weatherRain').value,rain=rainValue===''?null:Number(rainValue);
  if(a===''||b===''||!Number.isFinite(min)||!Number.isFinite(max)||min>max||min< -60||max>60||rain!=null&&(!Number.isFinite(rain)||rain<0||rain>100)){$('#weatherMessage').textContent='최저·최고 기온과 강수 확률을 확인해주세요.';return;}
- const previousWeather={weatherMode:state.weatherMode,weather:state.weather};state.weatherMode='manual';state.weather={date:todayKey(),min,max,rain,snow:$('#weatherSnow').checked,source:'직접 입력',place:checkedRegions('#places').map(cityName).join(' · ')||'확인한 지역'};
- const saved=await save();if(!saved)Object.assign(state,previousWeather);skip=0;resetURLs();renderToday();$('#weatherMessage').textContent=saved?'직접 확인한 날씨를 저장했어요. 서버 추천은 저장된 기상청 예보를 기준으로 해요.':'날씨 저장에 실패해 이전 값을 유지했어요.';
+ const previousWeather={weatherMode:state.weatherMode,weather:state.weather};weatherRevision++;clearTimeout(weatherRetryTimer);state.weatherMode='manual';state.weather={date:todayKey(),min,max,rain,snow:$('#weatherSnow').checked,source:'직접 입력',place:checkedRegions('#places').map(cityName).join(' · ')||'확인한 지역'};
+ const saved=await save();if(!saved)Object.assign(state,previousWeather);skip=0;resetURLs();renderToday();$('#weatherMessage').textContent=saved?'직접 확인한 날씨로 오늘의 코디를 추천해요.':'날씨 저장에 실패해 이전 값을 유지했어요.';
 });
 $('#purchaseForm').addEventListener('submit',async e=>{
  e.preventDefault();const f=e.currentTarget;if(!state.closet.length){$('#purchaseResult').innerHTML='<p class="warning">먼저 보유 옷을 등록하면 함께 입을 조합을 확인할 수 있어요.</p>';return;}
  const candidate={id:'candidate',candidate:true,name:f.elements.name.value.trim(),category:f.elements.category.value,color:f.elements.color.value,fit:f.elements.category.value==='shoe'?'':f.elements.fit.value,formal:Number(f.elements.formal.value),warmth:warmthValue(f.elements.warmth.value),style:f.elements.style.value,...garmentStyleMetadata(f.elements.style.value),comfort:f.elements.comfort.checked,available:true};
  if(!candidate.name){toast('옷 이름을 입력해 주세요.');return;}
  const pool=state.closet.filter(i=>i.category!==candidate.category);const p=recommend([...pool,candidate],state.profile,ctx(),activeWeather(),{requiredId:'candidate'});
- if(!p.outfit||!p.outfit.some(i=>i.id==='candidate')){$('#purchaseResult').innerHTML='<p class="warning">이 후보를 포함한 조합을 만들기에 보유 정보가 부족해요. 필요한 종류: '+esc(p.missing.join(', ')||'함께 입을 옷')+'</p>';return;}
+ if(!p.outfit||!p.outfit.some(i=>i.id==='candidate')){$('#purchaseResult').innerHTML='<p class="warning">이 후보를 포함한 조합을 만들기에 보유 정보가 부족해요. 필요한 종류: '+esc(p.missing.join(', ')||'함께 입을 옷')+'</p>'+(p.notices||[]).map(n=>'<p>'+esc(n)+'</p>').join('');return;}
  const fitMatch=candidate.category!=='shoe'&&candidate.fit&&candidate.fit===state.profile.fit;$('#purchaseResult').innerHTML='<h2>기존 옷과 이렇게 조합해볼 수 있어요.</h2><div class="outfit-grid">'+p.outfit.map(itemCard).join('')+'</div><p class="small-text">'+(fitMatch?'선택한 선호 핏과 같은 핏으로 입력됐어요.':'선호 핏과 실제 착용감을 비교해 주세요.')+' 사이즈·소재·실물 색은 구매 전에 확인해 주세요.</p>'+p.notices.map(n=>'<p class="warning">'+esc(n)+'</p>').join('')+'<p class="small-text">후보는 보유 옷장에 추가하지 않았어요. 이 조합은 구매 필요성을 확정하는 평가가 아닙니다.</p>';
 });
 async function init(){
@@ -323,7 +324,7 @@ async function init(){
  $('#weekdayChecks').innerHTML=['일','월','화','수','목','금','토'].map((d,i)=>`<label><input type="checkbox" value="${i}">${d}</label>`).join('');
  $('#dateLabel').textContent=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',weekday:'long'}).format(new Date());
  setInterval(()=>{if($('#dateLabel').dataset.date!==todayKey()){modifier='';skip=0;comfortReferenceIds=[];$('#dateLabel').dataset.date=todayKey();$('#dateLabel').textContent=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',month:'long',day:'numeric',weekday:'long'}).format(new Date());render();refreshHolidays();if(wantsSavedWeather())refreshWeather({quiet:true});}},60000);$('#dateLabel').dataset.date=todayKey();
- try{db=await openDB();mode=await readState('mvp-active-mode')==='demo'?'demo':'real';state=normalizeState(await readState(mode==='demo'?'mvp-demo-v1':'real')||(mode==='demo'?demoState():fresh()));fillRegionChoices('#places',regionIds(state));render();showTab(requestedTab);await refreshHolidays();await loadConfig();if(requestedTab==='cloud'&&cloudUiEnabled)showTab('cloud');}catch{state=fresh();render();toast('브라우저 저장 기능을 사용할 수 없어요. 이 화면의 변경 내용이 저장되지 않을 수 있습니다.');}
+ try{await openDB();mode=await readState('mvp-active-mode')==='demo'?'demo':'real';state=normalizeState(await readState(mode==='demo'?'mvp-demo-v1':'real')||(mode==='demo'?demoState():fresh()));fillRegionChoices('#places',regionIds(state));render();showTab(requestedTab);await refreshHolidays();await loadConfig();if(requestedTab==='cloud'&&cloudUiEnabled)showTab('cloud');}catch{state??=fresh();render();toast('옷장을 여는 데 실패했어요. 저장된 옷장을 확인하려면 새로고침해주세요.');}
 }
 let holidayPollTimer=null,holidayPollCount=0;
 function renderHolidayStatus(c=ctx()){
@@ -356,8 +357,8 @@ setInterval(()=>{if(state)refreshHolidays();},60*60*1000);
 
 let apiConfig={weatherKeyPresent:false,places:[]};
 function renderActions(){
- const plan=weatherPlan(recommendationWeather(),ctx());
- $('#prepareActions').innerHTML=plan.actions.map((text,i)=>`<div class="action-card"><span>${text.includes('우산')||text.includes('강수')?'☂':text.includes('눈')?'❄':'◒'}</span><p>${esc(text)}</p></div>`).join('');
+ const actions=recommendationData?.weather?.preparationActions??weatherPlan(recommendationWeather(),ctx()).actions;
+ $('#prepareActions').innerHTML=actions.map(text=>`<div class="action-card"><span>${text.includes('우산')||text.includes('강수')?'☂':text.includes('눈')?'❄':'◒'}</span><p>${esc(text)}</p></div>`).join('');
  $('#demoScenarios').hidden=mode!=='demo';
 }
 function renderMemory(){
@@ -373,7 +374,7 @@ function renderLearning(){
  $('#feedbackOptions').innerHTML=selected?['ok','cold','hot'].map((v,i)=>`<button class="secondary" data-feeling="${v}">${['입어봤어요 · 괜찮았어요','입어봤어요 · 추웠어요','입어봤어요 · 더웠어요'][i]}</button>`).join(''):'';
 }
 async function loadConfig(){
- try{const r=await fetch('/api/config');if(!r.ok)throw new Error();apiConfig=await r.json();updateCutoutButton();await configureCloudFromServer();$('#cloudServerStatus').textContent=apiConfig.supabase?.enabled?'앱 서버의 클라우드 저장 대상: '+(apiConfig.supabase.url||'주소 미확인'):'앱 서버의 클라우드 저장은 아직 연결 전이에요. 현재 옷장은 이 브라우저에 보관됩니다.';for(const sel of ['#places','#setupLocations','#profileLocations'])fillRegionChoices(sel,regionChoosers.has(sel)?checkedRegions(sel):regionIds(state));$('#keyStatus').textContent=apiConfig.weatherKeyPresent?'날씨 서비스가 설정되어 있어요. 지역을 선택하면 실제 예보를 확인할 수 있어요.':'.env 파일에 인증키를 넣고 저장해주세요. 인증키가 아직 비어 있어요.';if(wantsSavedWeather())await refreshWeather({quiet:true});}
+ try{const r=await fetch('/api/config');if(!r.ok)throw new Error();apiConfig=await r.json();if(apiConfig.version)$('#appVersion').textContent='모바일 MVP · v'+apiConfig.version;updateCutoutButton();await configureCloudFromServer();$('#cloudServerStatus').textContent=apiConfig.supabase?.enabled?'앱 서버의 클라우드 저장 대상: '+(apiConfig.supabase.url||'주소 미확인'):'앱 서버의 클라우드 저장은 아직 연결 전이에요. 현재 옷장은 이 브라우저에 보관됩니다.';for(const sel of ['#places','#setupLocations','#profileLocations'])fillRegionChoices(sel,regionChoosers.has(sel)?checkedRegions(sel):regionIds(state));$('#keyStatus').textContent=apiConfig.weatherKeyPresent?'날씨 서비스가 설정되어 있어요. 지역을 선택하면 실제 예보를 확인할 수 있어요.':'.env 파일에 인증키를 넣고 저장해주세요. 인증키가 아직 비어 있어요.';if(wantsSavedWeather())await refreshWeather({quiet:true});}
  catch{$('#keyStatus').textContent='연결 설정을 읽지 못했어요. 화면을 다시 열어주세요.';}
 }
 const weatherVersion=w=>JSON.stringify([w?.requestedPlaceIds,w?.missingPlaces,(w?.forecasts||[w]).map(f=>[f?.placeId,f?.date,f?.min,f?.max,f?.rain,f?.snow,f?.hourly,f?.stale])]);
@@ -389,7 +390,12 @@ async function refreshWeather({quiet=false}={}){
    const registration=await fetch('/api/weather-regions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({places:[...regions],retry:!quiet})});
    if(!registration.ok)throw new Error((await registration.json()).error);
    if(requestedState!==state||requestRevision!==weatherRevision)return;
-   registeredRegionKey=regionKey;state.locationIds=ids;state.locationId=ids[0];state.weatherMode='saved';await save();
+   registeredRegionKey=regionKey;
+   if(state.weatherMode!=='saved'||regionIds(state).join(',')!==regionKey){
+    const previous={locationIds:state.locationIds,locationId:state.locationId,weatherMode:state.weatherMode};
+    Object.assign(state,{locationIds:ids,locationId:ids[0],weatherMode:'saved'});
+    if(!await save()){Object.assign(requestedState,previous);return;}
+   }
   }
   const r=await fetch('/api/weather?'+new URLSearchParams({places:regionKey})),weather=await r.json();if(requestedState!==state||requestRevision!==weatherRevision)return;
   if(r.status===202){
@@ -397,14 +403,18 @@ async function refreshWeather({quiet=false}={}){
    clearTimeout(weatherRetryTimer);weatherRetryTimer=setTimeout(()=>{if(state===requestedState&&!document.hidden)refreshWeather({quiet:true});},1500);return;
   }
   if(!r.ok)throw new Error(weather.error);if(weather.date!==todayKey())throw new Error('오늘 예보가 아니에요. 다시 확인해주세요.');
-  const sameWeather=weatherVersion(state.weather)===weatherVersion(weather);state.weather=weather;await save();
+  const sameWeather=weatherVersion(state.weather)===weatherVersion(weather);
+  if(!sameWeather||state.weather?.fetchedAt!==weather.fetchedAt){
+   const previous=state.weather;state.weather=weather;
+   if(!await save()){requestedState.weather=previous;return;}
+  }
   if(quiet&&sameWeather)renderWeatherSummary();else{skip=0;resetURLs();renderToday();}
   $('#weatherMessage').textContent=weather.missingPlaces?.length?weather.missingPlaces.join(', ')+' 예보는 아직 확인되지 않았어요.':weather.forecasts?.some(f=>f.stale)?'저장된 이전 예보를 사용하고 있어요. 최신화 상태와 받은 시각을 확인해주세요.':'저장된 기상청 예보를 반영했어요. 새 발표 자료는 미리 수집해 갱신해요.';
  }catch(error){
   if(requestedState!==state||requestRevision!==weatherRevision)return;
   if(!quiet||!activeWeather()){resetURLs();renderToday();}
   $('#weatherMessage').textContent=error instanceof TypeError?'앱의 날씨 저장소에 연결하지 못했어요. 잠시 후 다시 확인해주세요.':error.message||'예보를 확인하지 못했어요.';
- }finally{$('#loadWeather').disabled=false;if(requestedState===state&&requestRevision!==weatherRevision&&regionIds(state).length)queueMicrotask(()=>refreshWeather({quiet:true}));}
+ }finally{$('#loadWeather').disabled=false;if(requestedState===state&&requestRevision!==weatherRevision&&wantsSavedWeather())queueMicrotask(()=>refreshWeather({quiet:true}));}
 }
 $('#checkWeatherConfig').addEventListener('click',()=>loadConfig());
 document.addEventListener('click',async e=>{
@@ -413,8 +423,8 @@ document.addEventListener('click',async e=>{
  const scenario=e.target.closest('[data-scenario]');if(scenario&&mode==='demo'){
   const previousScenario={profile:{...state.profile},schedule:state.schedule,weatherMode:state.weatherMode,weather:state.weather};const type=scenario.dataset.scenario;state.profile.cooling=type==='hot';state.profile.heating=type==='cold';
   state.schedule={date:todayKey(),text:type==='rain'?'출근 후 저녁 약속':type==='cold'?'출근':'출근 / 실내 냉방'};
-  state.weatherMode='example';state.weather={date:todayKey(),place:'서울 · 예시',source:'예시 날씨',min:type==='cold'?-3:type==='hot'?26:18,max:type==='cold'?6:type==='hot'?33:24,rain:type==='rain'?80:0,snow:type==='cold',hourly:[8,9,12,15,18,19,20,21].map(hour=>({hour,temp:type==='cold'?(hour<10?-1:4):type==='hot'?(hour<10?27:33):hour>17?20:24,rain:type==='rain'&&hour>17?80:0,pty:type==='cold'?3:type==='rain'&&hour>17?1:0,wind:2}))};
-  modifier='';skip=0;comfortReferenceIds=[];const saved=await save();if(!saved)Object.assign(state,previousScenario);render();if(saved)toast('예시 생활 조건을 바꿨어요. 서버 추천은 저장된 기상청 예보를 기준으로 해요.');
+  weatherRevision++;clearTimeout(weatherRetryTimer);state.weatherMode='example';state.weather={date:todayKey(),place:'서울 · 예시',source:'예시 날씨',min:type==='cold'?-3:type==='hot'?26:18,max:type==='cold'?6:type==='hot'?33:24,rain:type==='rain'?80:0,snow:type==='cold',hourly:[8,9,12,15,18,19,20,21].map(hour=>({hour,temp:type==='cold'?(hour<10?-1:4):type==='hot'?(hour<10?27:33):hour>17?20:24,rain:type==='rain'&&hour>17?80:0,pty:type==='cold'?3:type==='rain'&&hour>17?1:0,wind:2}))};
+  modifier='';skip=0;comfortReferenceIds=[];const saved=await save();if(!saved)Object.assign(state,previousScenario);render();if(saved)toast('예시 생활과 날씨로 코디를 추천해요.');
  }
 });
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&wantsSavedWeather())refreshWeather({quiet:true});});

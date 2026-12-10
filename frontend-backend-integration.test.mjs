@@ -73,6 +73,7 @@ test('v22 실제 HTTP 서버와 프론트 모듈 통합 — 외부 네트워크 
     const wardrobe = closet(); wardrobe[0].photo = new Blob(['PRIVATE_PHOTO']); wardrobe[0].vision = {analysis: 'PRIVATE_VISION'};
     const controller = createRecommendationController({fetchImpl});
     const first = await controller.request(request(wardrobe)); assert.equal(first.status, 'ready'); assert.equal(first.data.source, 'gemini');
+    assert.ok(first.data.weather.preparationActions.includes('우산 챙기세요'));
     assert.equal(fakeProviderCalls, 1); assert.equal(reserved, 1); assert.equal(finished, 1);
     assert.doesNotMatch(JSON.stringify(bodies), /PRIVATE_PHOTO|PRIVATE_VISION/);
     const outfit = recommendationToOutfit(first.data, wardrobe);
@@ -84,6 +85,25 @@ test('v22 실제 HTTP 서버와 프론트 모듈 통합 — 외부 네트워크 
     // Same input can be requested after completion, but the backend reuses its fake result.
     const cached = await controller.request(request(wardrobe)); assert.equal(cached.status, 'ready'); assert.equal(fakeProviderCalls, 1);
     assert.equal(cached.data.diagnostics.gemini.called, false); assert.equal(cached.data.diagnostics.gemini.cached, true);
+  });
+
+  await t.test('저녁 눈 예보는 저녁 일정의 준비물에만 반영하고 낮 강수 누락을 구분한다', async st => {
+    const weather = {min: 1, max: 28, rain: 80, snow: true, hourly: [
+      {hour: 12, temp: 28}, {hour: 20, temp: 1, rain: 80, pty: 3}
+    ]};
+    const {fetchImpl} = await setup(st, {weatherProvider: async () => ({weather})});
+    const controller = createRecommendationController({fetchImpl});
+    const input = request();
+    for (const [text, evening] of [['산책', false], ['저녁 산책', true], ['산책', false]]) {
+      const result = await controller.request({...input, context: {...input.context, text}});
+      assert.equal(result.status, 'ready');
+      const actions = result.data.weather.preparationActions.join(' ');
+      assert.equal(actions.includes('우산 챙기세요'), evening);
+      assert.equal(actions.includes('미끄럼'), evening);
+      assert.equal(actions.includes('따뜻한 겉옷'), evening);
+      assert.equal(actions.includes('강수 정보는 직접 확인'), !evening);
+      assert.ok(!actions.includes('눈 예보가 없어요'));
+    }
   });
 
   await t.test('검증을 통과하지 못한 가짜 AI 선택은 HTTP 성공 규칙 추천으로 돌아온다', async st => {

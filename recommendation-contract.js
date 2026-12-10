@@ -12,8 +12,8 @@
  * unless CLOSET_ENABLE_GEMINI=1 AND test mode is off. npm test blocks all outbound
  * networks (loopback mock servers allowed). No change to the existing 4317 app.
  * Additions: validCandidateCount, missing, comfortAdjustment, formalAdjustment,
- * diagnostics.search and climatePolicy. Weather comes from server cache only;
- * context.locationIds chooses cache regions, never client weather observations.
+ * diagnostics.search and climatePolicy. Official forecasts come from server cache;
+ * manual and demo weather are explicitly labeled alternatives to the forecast.
  */
 export const RECOMMENDATION_CONTRACT_VERSION='22.1';
 export const RECOMMENDATION_ENDPOINT='/api/recommendations';

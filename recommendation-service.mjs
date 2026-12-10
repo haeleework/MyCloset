@@ -1,5 +1,6 @@
 import {emptyRecommendationResponse} from './recommendation-contract.js';
 import {createRuleRecommendations} from './recommendation-rules.js';
+import {optionalWeather} from './recommendation-weather.mjs';
 import {contexts} from './engine.js';
 
 export class RecommendationError extends Error {
@@ -20,7 +21,7 @@ export function validateRecommendationRequest(input){
 }
 /** All external dependencies are injected. Production uses the authenticated
  * repository and saved forecast provider. Local mode never claims DB ownership.
- * Client weather/scores/roles are ignored; profile/context are preference input.
+ * Official forecasts come from storage. Manual and demo inputs keep their own source.
  */
 export function createRecommendationService({weatherProvider=async()=>({weather:null,warnings:['저장된 기상청 예보를 아직 확인하지 못했어요.']}),gemini=null,repository=null,mode='local',rules=createRuleRecommendations,ruleConfig={},maxConcurrent=4}={}){
  let active=0;
@@ -44,7 +45,8 @@ export function createRecommendationService({weatherProvider=async()=>({weather:
    for(const k of ['locationId','placeId'])if(typeof raw.context[k]==='string')context[k]=raw.context[k];
    const options={modifier:raw.options?.modifier??'',skip:raw.options?.skip??0,history:raw.options?.history??[],requiredId:raw.options?.requiredId??null,referenceIds:raw.options?.referenceIds??[],topK:raw.options?.topK??5,ruleConfig};
    let weatherResult;const weatherStart=performance.now();
-   try{weatherResult=await weatherProvider({profile:raw.profile,context});}catch{weatherResult={weather:null,warnings:['저장된 기상청 예보를 읽지 못했어요. 날씨를 확인해주세요.']};}
+   const selectedWeather=optionalWeather(raw.context);
+   try{weatherResult=selectedWeather?{weather:selectedWeather,providerCalled:false}:await weatherProvider({profile:raw.profile,context});}catch{weatherResult={weather:null,warnings:['저장된 기상청 예보를 읽지 못했어요. 날씨를 확인해주세요.']};}
    const weatherReadMs=performance.now()-weatherStart;
    const ruleResult=await rules(wardrobe,raw.profile,context,weatherResult?.weather??null,options);
    const response={...emptyRecommendationResponse(raw),...ruleResult,requestId:raw.requestId,wardrobeRevision:raw.wardrobeRevision,source:'rules'};
@@ -73,6 +75,7 @@ export function createRecommendationService({weatherProvider=async()=>({weather:
      if(proposed.length===known.size&&new Set(proposed.map(l=>l.candidateId)).size===known.size&&proposed.every(l=>known.has(l.candidateId))){
       response.looks=proposed.map(l=>({...known.get(l.candidateId),stylingTip:l.stylingTip??l.tip??known.get(l.candidateId).stylingTip}));
       response.source='gemini';response.selectedLookId=response.looks[0].candidateId;
+      response.diagnostics.search={...response.diagnostics.search,initialRankOffset:[...known.keys()].indexOf(response.selectedLookId)};
      }else response.warnings.push('AI 후보 검증에 실패해 규칙 추천을 유지했어요.');
     }
    }

@@ -22,6 +22,8 @@ const stable = value => JSON.stringify(value, (_, entry) => entry && Object.getP
 export function validateRecommendationResponse(data, request, wardrobe = request.wardrobe) {
   if (!data || data.requestId !== request.requestId || data.wardrobeRevision !== request.wardrobeRevision) throw failure('stale_response', '옷장 정보가 바뀌어 이전 추천을 적용하지 않았어요.');
   if (!['rules', 'gemini'].includes(data.source) || !Array.isArray(data.looks) || data.looks.length > RECOMMENDATION_TOP_K) throw failure('invalid_response', '추천 응답 형식을 확인하지 못했어요. 다시 시도해주세요.');
+  const actions = data.weather?.preparationActions;
+  if (actions != null && (!Array.isArray(actions) || !actions.every(text => typeof text === 'string'))) throw failure('invalid_response', '준비물 안내 형식을 확인하지 못했어요.');
   const items = new Map(wardrobe.map(item => [item.id, item]));
   if (items.size !== wardrobe.length || wardrobe.some(item => !validId(item.id))) throw failure('invalid_items', '옷을 구분하는 정보가 겹쳐 추천을 적용하지 않았어요.');
   const seen = new Set();
@@ -97,7 +99,9 @@ export function recommendationToOutfit(data, wardrobe) {
   if (selected.itemIds.some(id => !byId.has(id) || byId.get(id).available === false)) throw failure('invalid_items', '현재 옷장에 없는 옷이 포함되어 추천을 적용하지 않았어요.');
   const legacyMatches = Array.isArray(legacy.outfit) && legacy.outfit.length === selected.itemIds.length && legacy.outfit.every(item => selected.itemIds.includes(item?.id));
   const total = [data.validCandidateCount, legacy.total, data.diagnostics?.search?.eligibleCount, data.diagnostics?.candidatesAfterFilter, data.looks.length].find(value => Number.isInteger(value) && value >= data.looks.length);
+  const poolSize = data.diagnostics?.search?.poolSize;
+  const cycleCount = Number.isInteger(poolSize) && poolSize >= data.looks.length && poolSize <= total ? poolSize : total;
   const comfortAdjustment = selected.comfortAdjustment || data.comfortAdjustment || (legacyMatches ? legacy.comfortAdjustment : null);
   const formalAdjustment = selected.formalAdjustment || data.formalAdjustment || (legacyMatches ? legacy.formalAdjustment : null);
-  return {outfit: selected.itemIds.map(id => byId.get(id)), missing: [], notices: [...new Set([...stringList(data.warnings), ...stringList(selected.notices), ...(legacyMatches ? stringList(legacy.notices) : [])])], reasons: [...new Set([selected.stylingTip, ...stringList(selected.reasons)].filter(text => typeof text === 'string' && text))], total, signature: legacyMatches && typeof legacy.signature === 'string' ? legacy.signature : [...selected.itemIds].sort().join('|'), stylingTip: typeof selected.stylingTip === 'string' ? selected.stylingTip : '', source: data.source, ...(comfortAdjustment ? {comfortAdjustment} : {}), ...(formalAdjustment ? {formalAdjustment} : {}), apiResponse: data};
+  return {outfit: selected.itemIds.map(id => byId.get(id)), missing: [], notices: [...new Set([...stringList(data.warnings), ...stringList(selected.notices), ...(legacyMatches ? stringList(legacy.notices) : [])])], reasons: [...new Set([selected.stylingTip, ...stringList(selected.reasons)].filter(text => typeof text === 'string' && text))], total, cycleCount, signature: legacyMatches && typeof legacy.signature === 'string' ? legacy.signature : [...selected.itemIds].sort().join('|'), stylingTip: typeof selected.stylingTip === 'string' ? selected.stylingTip : '', source: data.source, ...(comfortAdjustment ? {comfortAdjustment} : {}), ...(formalAdjustment ? {formalAdjustment} : {}), apiResponse: data};
 }

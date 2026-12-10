@@ -22,3 +22,14 @@ test('candidate identifiers are bounded and collision-safe for delimiter and lon
 test('top five prioritize different core outfits even when many shoes have higher scores',()=>{const closet=[...base(),item('t2','top',{color:'파랑'}),item('t3','top',{color:'초록'}),item('t4','top',{color:'주황'}),item('t5','top',{color:'보라'})];for(let n=0;n<180;n++)closet.push(item('shoe'+n,'shoe'));const result=rules(closet,{}, {},weather);assert.equal(new Set(result.looks.map(l=>l.itemIds.find(id=>id.startsWith('t')))).size,5);});
 test('thresholds are configurable and climate diagnostics do not infer a season',()=>{const closet=base();closet[0].itemType='패딩';closet[0].warmth=2;assert.equal(rules(closet,{}, {},{min:24,max:24}).looks.length,0);const result=rules(closet,{}, {},{min:24,max:24},{ruleConfig:{warmThreshold:28}});assert.ok(result.looks.length);assert.equal(result.diagnostics.climatePolicy.seasonInferred,false);assert.equal(result.diagnostics.climatePolicy.thresholds.warmThreshold,28);});
 test('incomplete reference cannot become fallback outfit',()=>{const result=rules([item('t','top')],{}, {},weather,{modifier:'comfort',referenceIds:['t']});assert.equal(result.looks.length,0);});
+
+test('전부 제외되면 격식과 출근 신발 중 실제 걸린 조건을 안내한다',()=>{
+ const casual=base().map(item=>({...item,formal:0}));
+ const strict=rules(casual,{}, {text:'면접에 정장 필수'},null);
+ assert.match(strict.legacyResult.missing.join(' '),/격식/);
+ const slides=casual.map(item=>item.category==='shoe'?{...item,itemType:'슬리퍼'}:item);
+ const office=rules(slides,{}, {routine:'출근'},null);
+ assert.match(office.legacyResult.missing.join(' '),/신발.*슬리퍼/);
+ const dinner=rules(casual,{}, {text:'저녁 식사',formal:1},null);
+ assert.equal(dinner.looks.length,1);
+});
