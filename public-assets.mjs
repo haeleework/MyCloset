@@ -6,5 +6,5 @@ export const publicAssets=Object.freeze([
  'holidays.js','styles.css','favicon.svg','node_modules/exifr/dist/full.umd.js',
  'dress-policy.js','recommendation-color.js','thickness-policy.js','recommendation-contract.js',
  'recommendation-attributes.js','frontend-recommendations.js','frontend-garment-fields.js',
- 'frontend-diagnostics.js','frontend-storage.js','frontend-cloud-state.js',
+ 'frontend-weather.js','local-closet-store.js','frontend-diagnostics.js','frontend-storage.js','frontend-cloud-state.js',
 ]);

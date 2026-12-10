@@ -157,3 +157,20 @@ test('independent real backend HTTP response is accepted by frontend controller'
 test('independent unexpected Gemini module failure still returns usable rules',async()=>{
  const service=createRecommendationService({rules:mockRules,gemini:{recommend:async()=>{throw new Error('PRIVATE_PROVIDER_DETAILS');}}});const result=await service.recommend(request());assert.equal(result.source,'rules');assert.deepEqual(result.looks,[look]);assert.doesNotMatch(JSON.stringify(result),/PRIVATE_PROVIDER_DETAILS/);
 });
+
+test('AI가 세 번째 코디를 먼저 골라도 그 위치부터 중복 없이 순회한다',async()=>{
+ const input=request();
+ input.wardrobe.push(...['s2','s3','s4'].map(id=>({...input.wardrobe[2],id})));
+ let calls=0;
+ const service=createRecommendationService({gemini:{recommend:async({looks})=>{
+  calls++;
+  return {source:'gemini',looks:[looks[2],...looks.filter((_,i)=>i!==2)]};
+ }}});
+ const first=await service.recommend(input),start=first.diagnostics.search.initialRankOffset;
+ assert.equal(start,2);
+ const count=first.diagnostics.search.poolSize,seen=[first.selectedLookId];
+ for(let i=1;i<=count;i++)seen.push((await service.recommend({...input,options:{...input.options,skip:start+i}})).selectedLookId);
+ assert.equal(new Set(seen.slice(0,-1)).size,count);
+ assert.equal(seen.at(-1),first.selectedLookId);
+ assert.equal(calls,1);
+});

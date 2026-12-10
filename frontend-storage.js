@@ -1,9 +1,7 @@
 // Cloud writes are opt-in. Secrets remain in memory; photo transfers use private Storage.
-import {encodeCloudState,decodeCloudState,checkCloudSnapshot,snapshotMedia,uploadCloudPhoto} from './frontend-cloud-state.js';
+export {fields,cloudWardrobeMetadata} from './frontend-cloud-state.js';
+import {cloudWardrobeMetadata,encodeCloudState,decodeCloudState,checkCloudSnapshot,snapshotMedia,uploadCloudPhoto} from './frontend-cloud-state.js';
 // Auth endpoints follow Supabase auth-js; ownership is verified again by the server.
-const idPattern = /^[A-Za-z0-9_-]{1,100}$/;
-export const fields = ['name','category','color','fit','officialSize','style','warmth','formal','comfort','available','officialColor','itemType','itemTypeSource','material','materialConfirmed','thickness','thicknessSource','thicknessEvidence','insulationVisual','insulationSource','insulationEvidence','length','colorFamily','colorLightness','colorChroma','colorHue','styleTags','moods','garmentKind','garmentKindConfirmed'];
-const categories = new Set(['top','bottom','dress','shoe','outer']);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const errors = {
   DEMO_IDENTITY_DISABLED:'데모 자동 연결을 준비 중이에요. Supabase의 익명 로그인 설정이 필요합니다.',
@@ -37,24 +35,7 @@ const errors = {
   SERVER_TARGET_MISMATCH: '로그인 프로젝트와 앱 서버의 저장 대상이 일치하는지 확인하지 못해 전송을 중단했어요.',
 };
 const failure = code => Object.assign(new Error(errors[code] || errors.CONNECTION_FAILED), {code});
-const validString = value => typeof value === 'string' && value.length <= 200 && !/^(?:data:|blob:)/i.test(value.trim());
 const safeToken = value => typeof value === 'string' && value.length > 0 && value.length <= 8192 && !/[\s\u0000-\u001f]/.test(value);
-
-export function cloudWardrobeMetadata(wardrobe) {
-  if (!Array.isArray(wardrobe) || wardrobe.length > 500) throw failure('INVALID_WARDROBE');
-  const seen = new Set();
-  return wardrobe.map(item => {
-    if (!item || typeof item.id !== 'string' || !idPattern.test(item.id) || seen.has(item.id) || !categories.has(item.category)) throw failure('INVALID_WARDROBE');
-    seen.add(item.id);
-    const clean = {id:item.id};
-    for (const key of fields) {
-      const value = item[key];
-      if (value === null || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || validString(value)) clean[key] = value;
-      else if (Array.isArray(value) && value.length <= 12 && value.every(v => validString(v) && v.length <= 80)) clean[key] = [...value];
-    }
-    return clean;
-  });
-}
 
 // Explicit import adds missing IDs. Existing local fields, photos and edits win.
 export function mergeCloudWardrobe(local, remote) {

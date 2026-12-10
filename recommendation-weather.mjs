@@ -1,6 +1,22 @@
 import {places} from './weather.mjs';
 import {finiteValue} from './recommendation-attributes.js';
 const humidityValue=v=>{const n=finiteValue(v);return n!==null&&n>=0&&n<=100?n:null;};
+const within=(value,min,max)=>Number.isFinite(value)&&value>=min&&value<=max;
+
+// Only explicitly selected user/demo values may override a saved forecast.
+// Never accept provider, place, cache or observation metadata from the client.
+export function optionalWeather({weatherMode,wardrobeMode,weather,date}) {
+ const demo=weatherMode==='example'&&wardrobeMode==='demo';
+ if(!demo&&weatherMode!=='manual')return null;
+ if(!weather||typeof date!=='string'||weather.date!==date||
+    !within(weather.min,-60,60)||!within(weather.max,weather.min,60))return null;
+ const rain=v=>within(v,0,100)?v:null;
+ const hourly=demo&&Array.isArray(weather.hourly)?weather.hourly.slice(0,24)
+   .filter(h=>h&&Number.isInteger(h.hour)&&within(h.hour,0,23)&&within(h.temp,-60,60))
+   .map(h=>({hour:h.hour,temp:h.temp,rain:rain(h.rain),pty:Number.isInteger(h.pty)&&within(h.pty,0,7)?h.pty:null})):[];
+ return {date,kind:demo?'example':'manual',min:weather.min,max:weather.max,rain:rain(weather.rain),
+   snow:typeof weather.snow==='boolean'?weather.snow:null,hourly};
+}
 export function normalizeRecommendationWeather(value){
  if(!value)return null;
  const hourly=(value.hourly||value.hours||[]).map(h=>({...h,hour:finiteValue(h.hour),temp:finiteValue(h.temp??h.temperature),humidity:humidityValue(h.humidity??h.reh)}));
@@ -9,7 +25,13 @@ export function normalizeRecommendationWeather(value){
 export function weatherSummary(value){
  const w=normalizeRecommendationWeather(value),humidities=(w?.hourly||[]).map(h=>h.humidity).filter(Number.isFinite);
  const base=w?.base,issuedAt=w?.issuedAt||(base?.base_date&&base?.base_time?`${base.base_date.slice(0,4)}-${base.base_date.slice(4,6)}-${base.base_date.slice(6,8)}T${base.base_time.slice(0,2)}:${base.base_time.slice(2,4)}:00+09:00`:null);
- return {kind:w?.kind==='observation'?'observation':'forecast',temperatureMin:w?.min??null,temperatureMax:w?.max??null,humidity:w?.humidity??(humidities.length?Math.round(humidities.reduce((a,b)=>a+b,0)/humidities.length):null),issuedAt,fetchedAt:w?.fetchedAt??null,cached:w?.cacheSource==='saved'||w?.cached===true,stale:w?.stale??null};
+ const forecasts=(w?.forecasts??[]).map(({placeId,min,max,rain,base,fetchedAt,stale,rangeKind,fromHour,throughHour})=>({placeId,min,max,rain,base,fetchedAt,stale,rangeKind,fromHour,throughHour}));
+ return {kind:['manual','example','observation'].includes(w?.kind)?w.kind:'forecast',
+   temperatureMin:w?.min??null,temperatureMax:w?.max??null,rain:w?.rain??null,snow:w?.snow??null,
+   forecasts,missingPlaces:w?.missingPlaces??[],
+   ...(forecasts.length<=1&&w?.rangeKind?{rangeKind:w.rangeKind,fromHour:w.fromHour,throughHour:w.throughHour}:{}),
+   humidity:w?.humidity??(humidities.length?Math.round(humidities.reduce((a,b)=>a+b,0)/humidities.length):null),
+   issuedAt,fetchedAt:w?.fetchedAt??null,cached:w?.cacheSource==='saved'||w?.cached===true,stale:w?.stale??null};
 }
 function requestedPlaces(profile,context){
  const ids=[...(profile.locationIds||[]),...(profile.cities||[]),profile.locationId,profile.city,...(context.locationIds||[]),...(context.placeIds||[]),context.locationId,context.placeId].filter(v=>typeof v==='string');

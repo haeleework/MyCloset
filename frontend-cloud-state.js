@@ -1,5 +1,24 @@
 // Complete state transfers are explicit. Tokens and photo bytes never enter JSON rows.
-import {cloudWardrobeMetadata,fields} from './frontend-storage.js';
+const idPattern = /^[A-Za-z0-9_-]{1,100}$/;
+export const fields = ['name','category','color','fit','officialSize','style','warmth','formal','comfort','available','officialColor','itemType','itemTypeSource','material','materialConfirmed','thickness','thicknessSource','thicknessEvidence','insulationVisual','insulationSource','insulationEvidence','length','colorFamily','colorLightness','colorChroma','colorHue','styleTags','moods','garmentKind','garmentKindConfirmed'];
+const categories = new Set(['top','bottom','dress','shoe','outer']);
+const validString = value => typeof value === 'string' && value.length <= 200 && !/^(?:data:|blob:)/i.test(value.trim());
+const invalidWardrobe=()=>Object.assign(new Error('옷 정보나 중복된 옷 번호를 확인해주세요.'),{code:'INVALID_WARDROBE'});
+export function cloudWardrobeMetadata(wardrobe) {
+  if (!Array.isArray(wardrobe) || wardrobe.length > 500) throw invalidWardrobe();
+  const seen = new Set();
+  return wardrobe.map(item => {
+    if (!item || typeof item.id !== 'string' || !idPattern.test(item.id) || seen.has(item.id) || !categories.has(item.category)) throw invalidWardrobe();
+    seen.add(item.id);
+    const clean = {id:item.id};
+    for (const key of fields) {
+      const value = item[key];
+      if (value === null || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || validString(value)) clean[key] = value;
+      else if (Array.isArray(value) && value.length <= 12 && value.every(v => validString(v) && v.length <= 80)) clean[key] = [...value];
+    }
+    return clean;
+  });
+}
 const types=new Set(['image/jpeg','image/png','image/webp','image/heic','image/heif']);
 const extraFields=['colorDescription','pattern','surface','silhouette','lengthDescription','url','styleGroup','styleTaxonomy'];
 const captureFields=['iso','date','epoch','hasZone','raw','model','make','flash','whiteBalance','timestamp','offset'];

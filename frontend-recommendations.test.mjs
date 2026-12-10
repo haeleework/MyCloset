@@ -116,3 +116,12 @@ test('Gemini가 선택 순서를 바꾸면 다른 기존 후보의 경고·교�
   const out = recommendationToOutfit(data, request.wardrobe);
   assert.equal(out.comfortAdjustment, undefined); assert.ok(!out.notices.includes('다른 후보 안내')); assert.notEqual(out.signature, 'different'); assert.equal(out.total, 9);
 });
+
+test('전체 유효 후보 수와 실제로 순회할 수 있는 목록 길이를 구분한다',()=>{
+ const request=input(),data={...result(request),validCandidateCount:42,diagnostics:{search:{poolSize:32}}};
+ const outfit=recommendationToOutfit(data,request.wardrobe);
+ assert.equal(outfit.total,42);
+ assert.equal(outfit.cycleCount,32);
+ data.diagnostics.search.poolSize=0;
+ assert.equal(recommendationToOutfit(data,request.wardrobe).cycleCount,42);
+});

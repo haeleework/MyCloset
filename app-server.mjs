@@ -1,3 +1,4 @@
+import manifest from './package.json' with {type:'json'};
 import {publicAssets} from './public-assets.mjs';
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
@@ -94,7 +95,7 @@ export function createAppServer({root,store,readConfig,settings,kick,vision,cuto
    if(url.pathname==='/api/log-health'){await journal?.flush();json(res,200,journal?.health()||{enabled:false});return;}
    if(url.pathname==='/api/gemini-budget'){try{if(!budget)throw new Error();json(res,200,await budget.snapshot());}catch(error){log('budget_read_failed',safeError(error));json(res,503,{code:'BUDGET_UNAVAILABLE',error:'테스트 비용 기록을 확인하지 못해 Gemini 호출을 중단했어요.'});}return;}
    if(url.pathname==='/api/analysis-trace'){await journal?.flush();const trace=await traces.saved(url.searchParams.get('request'));json(res,trace?200:404,trace||{error:'해당 분석 시간 기록이 없어요.'});return;}
-   if(url.pathname==='/api/config'){await readConfig();const config=settings();json(res,200,{geminiKeyPresent:!!config.geminiKeyPresent,geminiEnabled:config.geminiEnabled===true,features:config.features||null,visionModel:visionModelFallback,weatherKeyPresent:config.keyPresent,weatherProvider:config.provider,recommendationMode:recommendations?.mode||'local',supabase:{enabled:repository?.mode==='supabase',url:repository?.mode==='supabase'?config.supabaseUrl??null:null,...(repository?.mode==='supabase'&&config.supabasePublishableKey?{publishableKey:config.supabasePublishableKey,authMode:config.supabaseAuthMode||'account'}:{})},places:places.filter(p=>!p.town),regionCatalog:'region-data.js',weatherSchedule:{hours:[2,5,8,11,14,17,20,23],delayMinutes:15,nextUpdateAt:nextCollectionTime(now())}});return;}
+   if(url.pathname==='/api/config'){await readConfig();const config=settings();json(res,200,{version:manifest.version,geminiKeyPresent:!!config.geminiKeyPresent,geminiEnabled:config.geminiEnabled===true,features:config.features||null,visionModel:visionModelFallback,weatherKeyPresent:config.keyPresent,weatherProvider:config.provider,recommendationMode:recommendations?.mode||'local',supabase:{enabled:repository?.mode==='supabase',url:repository?.mode==='supabase'?config.supabaseUrl??null:null,...(repository?.mode==='supabase'&&config.supabasePublishableKey?{publishableKey:config.supabasePublishableKey,authMode:config.supabaseAuthMode||'account'}:{})},places:places.filter(p=>!p.town),regionCatalog:'region-data.js',weatherSchedule:{hours:[2,5,8,11,14,17,20,23],delayMinutes:15,nextUpdateAt:nextCollectionTime(now())}});return;}
    if(url.pathname==='/api/weather'){
     await readConfig();const config=settings(),ids=[...new Set((url.searchParams.get('places')||'').split(','))];
     if(!validIds(ids)){json(res,400,{error:'활동 지역을 선택해주세요.'});return;}
